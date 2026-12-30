@@ -13,7 +13,8 @@
 
   /* ---------- Speicher ---------- */
   const KEY = 'training.v1';
-  let db = { sets: [], custom: [], goal: 'muscle' }, broken = false;
+  const fresh = () => ({ sets: [], custom: [], goal: 'muscle', goalU: 0, gone: {} });
+  let db = fresh(), broken = false;
   try {
     const raw = localStorage.getItem(KEY);
     if (raw) try { db = Object.assign(db, JSON.parse(raw)); } catch (e) { broken = true; localStorage.setItem(KEY + '.defekt', raw); }
@@ -21,10 +22,17 @@
   if (!Array.isArray(db.sets)) db.sets = [];
   if (!Array.isArray(db.custom)) db.custom = [];
   if (!PROG.GOALS[db.goal]) db.goal = 'muscle';
-  const save = () => {
+  if (!db.gone) db.gone = {};
+  // Zeitpunkt der letzten Änderung, auch wenn die Uhr eines Geräts falsch geht
+  const stamp = (o, k = 'u') => { o[k] = Math.max(Date.now(), (o[k] || 0) + 1); return o; };
+  const bury = (o, doc) => { db.gone[o.id] = { d: doc, u: Math.max(Date.now(), (o.u || 0) + 1) }; };
+  const revive = o => { o.u = Math.max(Date.now(), (db.gone[o.id] ? db.gone[o.id].u : 0) + 1); delete db.gone[o.id]; return o; };
+  const byId = (a, b) => a.id < b.id ? -1 : 1;
+  const write = () => {
     try { localStorage.setItem(KEY, JSON.stringify(db)); return true; }
     catch (e) { toast('Speichern hat nicht geklappt. Ist der Speicher voll?'); return false; }
   };
+  const save = () => { const ok = write(); if (ok) SYNC.later(); return ok; };
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
   /* ---------- Hilfen ---------- */
@@ -79,7 +87,7 @@
   }
 
   /* ---------- Zustand ---------- */
-  const st = { tab: 'train', cat: 'alle', past: null, month: null, sel: null, ex: null, kg: 0, n: 0, edit: null, form: null };
+  const st = { tab: 'train', cat: 'alle', past: null, month: null, sel: null, ex: null, kg: 0, n: 0, edit: null, form: null, auth: null };
   const day = () => st.past || today();
 
   /* ---------- Ansichten ---------- */
@@ -125,9 +133,64 @@
       <p>So rechnet der Vorschlag: Du bleibst bei einem Gewicht, bis du in jedem Satz ${x.hi} Wiederholungen schaffst. Dann kommt der nächste kleine Gewichtsschritt und du fängst wieder bei etwa ${x.lo} an.</p>
       <p>War es zweimal zu schwer oder hast du länger als 3 Wochen pausiert, wird es etwas leichter.</p>
       <p class="mute small">Grundlage: <a href="https://pubmed.ncbi.nlm.nih.gov/19204579/" target="_blank" rel="noopener">ACSM-Empfehlung</a> (2–10 % mehr Gewicht, sobald du über dem Ziel liegst) und eine <a href="https://peerj.com/articles/14142" target="_blank" rel="noopener">Studie von 2022</a>, in der mehr Wiederholungen und mehr Gewicht ähnlich gut wirkten. Es bleibt ein Vorschlag: Bei Schmerzen aufhören, bei schlechter Technik weniger Gewicht.</p></div>
-      <h2>Deine Daten</h2><div class="panel"><p>Alles liegt nur auf diesem Gerät. Wenn du die App löschst, sind auch die Einträge weg. Sichere sie deshalb ab und zu.</p>
+      ${accountView()}<h2>${SYNC.on ? 'Sicherung' : 'Deine Daten'}</h2><div class="panel"><p>${SYNC.user ? 'Deine Trainings liegen in deinem Konto. Zusätzlich kannst du sie als Datei sichern.' : 'Alles liegt nur auf diesem Gerät. Wenn du die App löschst, sind auch die Einträge weg. Sichere sie deshalb ab und zu.'}</p>
       <button class="sec" data-a="export">Sicherung speichern</button><button class="sec" data-a="import">Sicherung laden</button><input id="file" type="file" accept="application/json,.json" hidden></div>` +
       (db.custom.length ? `<h2>Eigene Übungen</h2><ul class="sets">${db.custom.map(e => `<li><span class="val" style="display:flex;align-items:center">${esc(e.name)}</span><button class="del" data-a="delex" data-id="${esc(e.id)}" aria-label="${esc(e.name)} löschen">×</button></li>`).join('')}</ul>` : '');
+  }
+
+  /* ---------- Konto ---------- */
+  function statusText() {
+    const u = SYNC.user;
+    if (u.expired) return 'Du bist auf diesem Gerät nicht mehr angemeldet. Melde dich neu an, dann geht der Abgleich weiter.';
+    if (SYNC.state === 'busy') return 'Wird abgeglichen …';
+    if (SYNC.state === 'offline') return 'Kein Internet. Sobald du wieder online bist, wird alles abgeglichen.';
+    if (SYNC.state === 'error') return 'Der Abgleich hat nicht geklappt. Auf diesem Gerät ist alles gespeichert.';
+    if (!u.last) return 'Noch nicht abgeglichen.';
+    const t = new Date(u.last);
+    return `Abgeglichen: ${key(t) === today() ? 'heute' : fmt(key(t), { day: 'numeric', month: 'long' })}, ${t.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr`;
+  }
+  function accountView() {
+    if (!SYNC.on) return '';
+    const u = SYNC.user, b = (a, t, id = '') => `<button class="sec" data-a="${a}" data-id="${id}">${t}</button>`;
+    return '<h2>Konto</h2><div class="panel">' + (u
+      ? `<p><strong style="overflow-wrap:anywhere">${esc(u.email)}</strong></p><p class="mute" id="sync" role="status">${statusText()}</p>` + (u.expired ? b('auth', 'Neu anmelden', 'login') : b('sync', 'Jetzt abgleichen') + b('logout', 'Abmelden')) + (u.expired ? '' : '<button class="link danger" data-a="auth" data-id="remove">Konto löschen</button>')
+      : `<p>Mit einem Konto siehst du deine Trainings auf allen Geräten, zum Beispiel iPhone und iPad. Ohne Konto geht es auch.</p>${b('auth', 'Konto erstellen', 'signup')}${b('auth', 'Anmelden', 'login')}`) + '</div>';
+  }
+  const AUTHTEXT = { signup: ['Konto erstellen', 'Konto erstellen'], login: ['Anmelden', 'Anmelden'], remove: ['Konto löschen', 'Konto endgültig löschen'] };
+  function authView() {
+    const a = st.auth, m = a.mode;
+    return `<div class="inner"><div class="bar"><button class="back" data-a="close">‹ Abbrechen</button></div><h1>${AUTHTEXT[m][0]}</h1><form id="auth" novalidate>` +
+      (m === 'remove' ? `<p style="margin-top:12px">Dein Konto und alle Trainings im Online-Speicher werden gelöscht. Das lässt sich nicht rückgängig machen. Auf diesem Gerät bleiben deine Einträge erhalten.</p>` : '') +
+      `<label class="field">E-Mail<input id="a-mail" type="email" inputmode="email" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" value="${esc(a.email)}" ${m === 'remove' ? 'readonly' : ''}></label>
+      <label class="field">Passwort<input id="a-pass" type="password" autocomplete="${m === 'signup' ? 'new-password' : 'current-password'}"></label>` +
+      (m === 'signup' ? '<p class="mute small" style="margin-top:8px">Mindestens 8 Zeichen. Nimm keins, das du schon woanders benutzt.</p>' : '') +
+      `<p class="err" id="a-err" role="alert"></p><button class="big ${m === 'remove' ? 'bad' : ''}" id="a-go">${AUTHTEXT[m][1]}</button></form>` +
+      (m === 'login' ? '<button class="link" data-a="forgot">Passwort vergessen?</button><br><button class="link" data-a="auth" data-id="signup">Noch kein Konto? Konto erstellen</button>' : '') +
+      (m === 'signup' ? '<p class="mute small" style="margin-top:16px">Gespeichert werden deine E-Mail-Adresse und deine Trainings, und zwar bei Google Firebase. Wer diese App betreibt, kann sie dort sehen. Du kannst dein Konto jederzeit löschen.</p><button class="link" data-a="auth" data-id="login">Schon ein Konto? Anmelden</button>' : '') + '</div>';
+  }
+  const AUTHERR = {
+    OFFLINE: 'Keine Verbindung. Prüf dein Internet und versuch es noch mal.', EMAIL_EXISTS: 'Für diese E-Mail gibt es schon ein Konto. Melde dich an.',
+    INVALID_LOGIN_CREDENTIALS: 'E-Mail oder Passwort stimmt nicht.', INVALID_PASSWORD: 'E-Mail oder Passwort stimmt nicht.', EMAIL_NOT_FOUND: 'E-Mail oder Passwort stimmt nicht.',
+    INVALID_EMAIL: 'Diese E-Mail-Adresse ist nicht gültig.', MISSING_EMAIL: 'Gib deine E-Mail-Adresse ein.', TOO_MANY_ATTEMPTS_TRY_LATER: 'Zu viele Versuche. Warte ein paar Minuten.', USER_DISABLED: 'Dieses Konto ist gesperrt.'
+  };
+  const authErr = t => { const e = $('#a-err'); if (e) e.textContent = t; };
+  async function submitAuth() {
+    const a = st.auth, mail = $('#a-mail').value.trim(), pass = $('#a-pass').value, go = $('#a-go');
+    a.email = mail; authErr('');
+    if (!/^\S+@\S+\.\S+$/.test(mail)) return authErr('Gib deine E-Mail-Adresse ein.');
+    if (!pass) return authErr('Gib dein Passwort ein.');
+    if (a.mode === 'signup' && pass.length < 8) return authErr('Das Passwort braucht mindestens 8 Zeichen.');
+    go.disabled = true; go.textContent = 'Einen Moment …';
+    try {
+      let ok = true;
+      if (a.mode === 'remove') await SYNC.remove(pass); else ok = await SYNC[a.mode](mail, pass);
+      if (st.auth === a) closeSheet();
+      toast(a.mode === 'remove' ? 'Konto gelöscht' : ok ? 'Angemeldet und abgeglichen' : 'Angemeldet. Der Abgleich folgt noch.');
+    } catch (e) {
+      if (st.auth !== a) return;
+      go.disabled = false; go.textContent = AUTHTEXT[a.mode][1];
+      authErr(AUTHERR[e.code] || (/^WEAK_PASSWORD|PASSWORD_DOES/.test(e.code) ? 'Das Passwort ist zu einfach.' : 'Das hat nicht geklappt. Versuch es später noch mal.'));
+    }
   }
 
   const ICON = {
@@ -158,6 +221,7 @@
   function renderSheet() {
     const sh = $('#sheet'), act = document.activeElement, was = sh.contains(act) && act.dataset.a;
     if (st.form) { sh.innerHTML = formView(); return; }
+    if (st.auth) { sh.innerHTML = authView(); return; }
     const ex = exo(st.ex), d = day(), now = setsOn(d, ex.id), hist = history(ex.id, d), sug = suggest(ex, d);
     const newest = !db.sets.some(s => s.e === ex.id && s.d > d);
     const later = newest && now.length >= (ex.type === 'm' ? 1 : 2) ? suggest(ex, nextDay(d)) : null;
@@ -204,14 +268,14 @@
     renderSheet(); const sh = $('#sheet');
     if (sh.hidden) { scrollLock = scrollY; window.history.pushState({ sheet: 1 }, ''); }
     sh.hidden = false; sh.scrollTop = 0; $('#view').inert = $('#tabs').inert = true; document.body.style.overflow = 'hidden';
-    if (!st.form) animate(exo(st.ex).fig);
+    if (st.ex) animate(exo(st.ex).fig);
   }
   let scrollLock = 0, closing = false;
   const closeSheet = () => { if (!closing && !$('#sheet').hidden) { closing = true; window.history.back(); } };
   // Auch die Zurück-Wischgeste schließt die Übung
   addEventListener('popstate', () => {
     $('#sheet').hidden = true; $('#view').inert = $('#tabs').inert = false; document.body.style.overflow = '';
-    st.form = st.ex = st.edit = null; anim = {}; closing = false; if (st.tab !== 'train') st.past = null;
+    st.form = st.auth = st.ex = st.edit = null; anim = {}; closing = false; if (st.tab !== 'train') st.past = null;
     render(); scrollTo(0, scrollLock);
   });
 
@@ -243,7 +307,7 @@
     if (t.id === 'f-type') st.form.type = t.value;
   });
   document.addEventListener('focusout', e => { if (e.target.dataset.f) setVal(e.target.dataset.f, st[e.target.dataset.f]); });
-  document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.target.blur(); if (e.key === 'Escape') closeSheet(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT' && !e.target.form) e.target.blur(); if (e.key === 'Escape') closeSheet(); });
 
   const A = {
     tab(id) { if (st.tab === id && id === 'train') st.cat = 'alle'; if (st.tab !== id) st.past = null; st.tab = id; render(); scrollTo(0, 0); },
@@ -252,60 +316,109 @@
     open(id) { st.ex = id; prefill(); openSheet(); },
     close: closeSheet,
     save() {
-      if (st.edit) { const s = db.sets.find(x => x.id === st.edit); if (s) { s.kg = st.kg; s.n = st.n; } if (save()) toast('Geändert'); }
-      else { db.sets.push({ id: uid(), d: day(), e: st.ex, kg: st.kg, n: st.n }); if (!save()) { db.sets.pop(); return; } toast('Gespeichert'); if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); }
+      if (st.edit) { const s = db.sets.find(x => x.id === st.edit); if (s) { s.kg = st.kg; s.n = st.n; stamp(s); if (save()) toast('Geändert'); } }
+      else { db.sets.push({ id: uid(), d: day(), e: st.ex, kg: st.kg, n: st.n, u: Date.now() }); if (!save()) { db.sets.pop(); return; } toast('Gespeichert'); if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); }
       prefill(); renderSheet();
     },
     edit(id) { if (st.edit === id) prefill(); else { const s = db.sets.find(x => x.id === id); st.edit = id; st.kg = s.kg; st.n = s.n; } renderSheet(); },
     del(id) {
-      const i = db.sets.findIndex(x => x.id === id), s = db.sets[i]; db.sets.splice(i, 1); save(); prefill(); renderSheet();
-      toast('Gelöscht', 'Rückgängig', () => { db.sets.splice(i, 0, s); save(); if (st.ex) { prefill(); renderSheet(); } else render(); });
+      const s = db.sets.find(x => x.id === id); if (!s) { renderSheet(); return; } db.sets = db.sets.filter(x => x !== s); bury(s, s.d.slice(0, 7)); save(); prefill(); renderSheet();
+      toast('Gelöscht', 'Rückgängig', () => { if (db.sets.some(x => x.id === id)) return; db.sets.push(revive(s)); db.sets.sort(byId); save(); if (st.ex) { prefill(); renderSheet(); } else render(); });
     },
     day(id) { st.sel = id; render(); },
     month(n) { const d = date(st.month + '-01'); d.setMonth(d.getMonth() + +n); st.month = key(d).slice(0, 7); render(); },
     openday(id) { st.past = st.sel === today() ? null : st.sel; A.open(id); },
     addday() { st.past = st.sel === today() ? null : st.sel; st.tab = 'train'; st.cat = 'alle'; render(); scrollTo(0, 0); },
-    goal(id) { db.goal = id; save(); render(); },
+    goal(id) { db.goal = id; stamp(db, 'goalU'); save(); render(); },
     new() { st.form = { name: '', type: 'w', fig: 'curlDB' }; openSheet(); },
     fig(id) { st.form.fig = id; const y = $('#sheet').scrollTop; renderSheet(); $('#sheet').scrollTop = y; },
     saveex() {
       const f = st.form, name = f.name.trim(); if (!name) { toast('Gib der Übung noch einen Namen.'); $('#sheet').scrollTop = 0; return; }
-      db.custom.push({ id: 'c' + uid(), name, type: f.type, fig: f.fig, ...like(f.fig), cat: { w: 'frei', b: 'koerper', s: 'koerper', m: 'cardio' }[f.type] });
+      db.custom.push({ id: 'c' + uid(), name, type: f.type, fig: f.fig, ...like(f.fig), cat: { w: 'frei', b: 'koerper', s: 'koerper', m: 'cardio' }[f.type], u: Date.now() });
       if (!save()) { db.custom.pop(); return; } toast('Übung angelegt'); closeSheet();
     },
     delex(id) {
       if (db.sets.some(s => s.e === id)) { toast('Diese Übung steht noch in deinem Kalender.'); return; }
-      const i = db.custom.findIndex(e => e.id === id), e = db.custom.splice(i, 1)[0]; save(); render();
-      toast('Übung gelöscht', 'Rückgängig', () => { db.custom.splice(i, 0, e); save(); render(); });
+      const e = db.custom.find(x => x.id === id); if (!e) { render(); return; } db.custom = db.custom.filter(x => x !== e); bury(e, 'meta'); save(); render();
+      toast('Übung gelöscht', 'Rückgängig', () => { if (db.custom.some(x => x.id === id)) return; db.custom.push(revive(e)); db.custom.sort(byId); save(); render(); });
     },
     async export() {
-      const f = new File([JSON.stringify(db)], `training-${today()}.json`, { type: 'application/json' });
+      const f = new File([JSON.stringify({ sets: db.sets, custom: db.custom, goal: db.goal })], `training-${today()}.json`, { type: 'application/json' });
       if (navigator.canShare && navigator.canShare({ files: [f] })) { try { await navigator.share({ files: [f] }); } catch (e) {} return; }
       const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4);
     },
-    import() { $('#file').click(); }
+    import() { $('#file').click(); },
+    auth(mode) { const old = $('#a-mail'); st.auth = { mode, email: old ? old.value.trim() : SYNC.user ? SYNC.user.email : '' }; if ($('#sheet').hidden) openSheet(); else renderSheet(); },
+    async forgot() {
+      const mail = $('#a-mail').value.trim(); if (!/^\S+@\S+\.\S+$/.test(mail)) return authErr('Gib oben zuerst deine E-Mail-Adresse ein.');
+      try { await SYNC.reset(mail); authErr(''); toast('Wenn es das Konto gibt, kommt gleich eine E-Mail'); } catch (e) { if (e.code === 'EMAIL_NOT_FOUND') toast('Wenn es das Konto gibt, kommt gleich eine E-Mail'); else authErr(AUTHERR[e.code] || 'Das hat nicht geklappt. Versuch es später noch mal.'); }
+    },
+    async sync() { if (await SYNC.now()) toast('Alles abgeglichen'); },
+    async logout() {
+      if (!confirm('Abmelden? Deine Trainings bleiben im Konto und werden von diesem Gerät entfernt.')) return;
+      if (await SYNC.logout()) { render(); toast('Abgemeldet'); } else toast('Erst abgleichen, dann abmelden. Dafür brauchst du Internet.');
+    }
   };
   document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) A[b.dataset.a](b.dataset.id); });
   // Tastatur und VoiceOver lösen kein pointerdown aus
   document.addEventListener('click', e => { const b = e.target.closest('[data-step]'); if (b && e.detail === 0) step(b.dataset.step, +b.dataset.dir); });
 
+  document.addEventListener('submit', e => { e.preventDefault(); if (e.target.id === 'auth') submitAuth(); });
+
+  // Fremde Daten (Sicherung, Online-Speicher) nur in bekannter Form übernehmen
+  const str = v => typeof v === 'string' && /^[\w-]{1,40}$/.test(v), at = v => Number.isFinite(v) && v > 0 ? v : 0;
+  const cleanSet = s => s && str(s.id) && str(s.e) && /^\d{4}-\d\d-\d\d$/.test(s.d) && s.kg >= 0 && s.n > 0 ? { id: s.id, d: s.d, e: s.e, kg: +s.kg, n: +s.n, u: at(s.u) } : null;
+  const cleanEx = c => c && str(c.id) && c.name && ['w', 'b', 's', 'm'].includes(c.type) && FIG.ids.includes(c.fig) && CATS.some(k => k[0] === c.cat) ? { id: c.id, name: String(c.name).slice(0, 40), type: c.type, fig: c.fig, cat: c.cat, ...like(c.fig), u: at(c.u) } : null;
+
   document.addEventListener('change', async e => {
     if (e.target.id !== 'file' || !e.target.files[0]) return;
     try {
-      const x = JSON.parse(await e.target.files[0].text()), str = v => typeof v === 'string' && /^[\w-]{1,40}$/.test(v);
-      const sets = x.sets.filter(s => s && str(s.id) && str(s.e) && /^\d{4}-\d\d-\d\d$/.test(s.d) && s.kg >= 0 && s.n > 0).map(s => ({ id: s.id, d: s.d, e: s.e, kg: +s.kg, n: +s.n }));
-      const cust = (x.custom || []).filter(c => c && str(c.id) && c.name && 'wbsm'.includes(c.type) && FIG.ids.includes(c.fig) && CATS.some(k => k[0] === c.cat)).map(c => ({ id: c.id, name: String(c.name).slice(0, 40), type: c.type, fig: c.fig, cat: c.cat, ...like(c.fig) }));
+      const x = JSON.parse(await e.target.files[0].text()), sets = x.sets.map(cleanSet).filter(Boolean).map(revive), cust = (x.custom || []).map(cleanEx).filter(Boolean);
       const a = new Set(db.sets.map(s => s.id)), b = new Set(db.custom.map(c => c.id)), add = sets.filter(s => !a.has(s.id));
-      if (!db.sets.length && PROG.GOALS[x.goal]) db.goal = x.goal;
-      db.sets.push(...add); db.custom.push(...cust.filter(c => !b.has(c.id))); save(); render(); toast(add.length === 1 ? '1 Satz geladen' : `${add.length} Sätze geladen`);
+      if (!db.sets.length && PROG.GOALS[x.goal]) { db.goal = x.goal; stamp(db, 'goalU'); }
+      db.sets.push(...add); db.custom.push(...cust.filter(c => !b.has(c.id)).map(revive)); db.sets.sort(byId); save(); render(); toast(add.length === 1 ? '1 Satz geladen' : `${add.length} Sätze geladen`);
     } catch (err) { e.target.value = ''; toast('Diese Datei ist keine gültige Sicherung.'); }
   });
 
   // Nach Mitternacht oder nach dem Aufwecken stimmt "Heute" wieder
   let seen = today();
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && seen !== today()) { seen = today(); st.sel = st.month = null; if ($('#sheet').hidden) { st.past = null; render(); } else if (!st.form) { prefill(); renderSheet(); } } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && seen !== today()) { seen = today(); st.sel = st.month = null; if ($('#sheet').hidden) { st.past = null; render(); } else if (st.ex) { prefill(); renderSheet(); } } });
 
   render();
+  SYNC.start({
+    db: () => db,
+    clean(doc, items) {
+      const out = {};
+      Object.entries(items).forEach(([id, v]) => {
+        if (!v || !str(id)) return;
+        if (v.x) { out[id] = { x: 1, u: at(v.u) }; return; }
+        if (doc === 'meta' && id === 'goal') { if (PROG.GOALS[v.v]) out.goal = { v: v.v, u: at(v.u) }; return; }
+        const o = doc === 'meta' ? cleanEx({ ...v, id }) : cleanSet({ ...v, id });
+        if (o && (doc === 'meta' || o.d.slice(0, 7) === doc)) { delete o.id; out[id] = o; }
+      });
+      return out;
+    },
+    // Neues von einem anderen Gerät ist da
+    changed() {
+      const ok = write(), act = document.activeElement;
+      if ($('#sheet').hidden) render();
+      else if (st.ex && !(act && act.dataset.f)) { if (st.edit && !db.sets.some(s => s.id === st.edit)) prefill(); renderSheet(); }
+      return ok;
+    },
+    status() { const e = $('#sync'); if (e && SYNC.user) { if (SYNC.user.expired) render(); else e.textContent = statusText(); } },
+    // Liegen hier noch Daten eines anderen Kontos, werden sie beiseitegelegt und nie vermischt.
+    // Kommt ein Konto zurück, sind auch seine Einträge wieder da, die noch nicht online waren.
+    owner(id) {
+      if (!id) { delete db.owner; write(); return; }
+      if (db.owner && db.owner !== id) { localStorage.setItem(KEY + '.' + db.owner, JSON.stringify(db)); db = fresh(); }
+      const box = KEY + '.' + id;
+      let old = null; try { old = JSON.parse(localStorage.getItem(box)); } catch (e) {}
+      if (old) SYNC.join(db, Object.assign(fresh(), old));
+      db.owner = id;
+      if (write()) localStorage.removeItem(box);
+    },
+    empty() { db = fresh(); write(); }
+  });
   if (broken) toast('Die gespeicherten Daten konnten nicht gelesen werden.');
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

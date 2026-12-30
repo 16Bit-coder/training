@@ -64,6 +64,11 @@ main{max-width:620px;margin:auto;padding:calc(env(safe-area-inset-top) + 18px) 1
 .sets .del{width:54px;height:54px;color:var(--red);font-size:24px}
 .sets .edit{background:var(--soft)}
 
+.err{color:var(--red);font-weight:650;min-height:24px;margin-top:12px}
+.big:disabled{opacity:.6}
+.big.bad{background:#B3261E}
+.danger{color:var(--red);margin-top:8px}
+
 /* Kalender */
 .calhead{display:flex;align-items:center;justify-content:space-between}
 .calhead h1{font-size:25px}
