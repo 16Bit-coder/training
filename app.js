@@ -97,6 +97,15 @@
       .sort((a, b) => a.wait - b.wait || a.last - b.last || a.pos - b.pos).map(e => e.id);
   }
 
+  // Rekord je Übung: höchstes Gewicht, bei Gleichstand die meisten Wiederholungen, sonst das erste Mal.
+  // Ohne Gewicht zählen Wiederholungen, Sekunden oder Minuten. Immer frisch aus den Einträgen gerechnet.
+  const beats = (a, b) => a.kg > b.kg || (a.kg === b.kg && a.n > b.n);
+  function records() {
+    const top = {};
+    db.sets.forEach(s => { const r = top[s.e]; if (!r || beats(s, r) || (!beats(r, s) && s.d < r.d)) top[s.e] = s; });
+    return top;
+  }
+
   let toastTimer;
   function toast(msg, label, fn) {
     const t = $('#toast'); t.innerHTML = `<span>${esc(msg)}</span>`;
@@ -159,6 +168,17 @@
       <h2>${sel === t ? 'Heute' : fmt(sel)}</h2>` +
       (ids.map(id => { const e = exo(id); return `<button class="done" data-a="openday" data-id="${esc(id)}">${art(e.fig)}<span><strong>${esc(e.name)}</strong><span class="mute">${sumText(e, sets.filter(s => s.e === id))}</span></span></button>`; }).join('') || '<p class="empty">Kein Training eingetragen.</p>') +
       `<button class="sec" data-a="addday">${sel === t ? 'Übung eintragen' : 'Übung nachtragen'}</button>`;
+  }
+
+  function viewRec() {
+    const top = records(), list = all().filter(e => top[e.id]);
+    return '<h1>Rekorde</h1>' + (list.length
+      ? '<p class="mute">Dein höchstes Gewicht pro Übung, automatisch aus deinen Einträgen. Ohne Gewicht zählen Wiederholungen oder Zeit.</p>'
+      : '<p class="empty" style="margin-top:16px">Noch keine Rekorde. Sobald du einen Satz einträgst, steht er hier.</p>') +
+      CATS.map(([id, n]) => {
+        const rows = list.filter(e => e.cat === id).map(e => { const r = top[e.id]; return `<button data-a="open" data-id="${esc(e.id)}">${art(e.fig)}<span><strong lang="de">${esc(e.name)}</strong><b>${setText(e, r)}</b><small>${r.d === today() ? 'Heute' : fmt(r.d, { day: 'numeric', month: 'long', year: 'numeric' })}</small></span></button>`; }).join('');
+        return rows && `<h2>${n}</h2><div class="plan">${rows}</div>`;
+      }).join('');
   }
 
   function viewMore() {
@@ -230,11 +250,12 @@
   const ICON = {
     train: '<path d="M3 9v6M6.5 6v12M17.5 6v12M21 9v6M6.5 12h11"/>',
     cal: '<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 2.8V6M16 2.8V6"/>',
+    rec: '<path d="M8 4h8v5.5a4 4 0 0 1-8 0zM8 5.5H4.5V7A3.5 3.5 0 0 0 8 10.5M16 5.5h3.5V7a3.5 3.5 0 0 1-3.5 3.5M12 13.5V17M8 20h8M9.5 20a2.5 3 0 0 1 5 0"/>',
     more: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>'
   };
   function render() {
-    $('#view').innerHTML = { train: viewTrain, cal: viewCal, more: viewMore }[st.tab]();
-    $('#tabs').innerHTML = [['train', 'Training'], ['cal', 'Kalender'], ['more', 'Mehr']].map(([id, n]) => `<button class="${st.tab === id ? 'on' : ''}" ${st.tab === id ? 'aria-current="page"' : ''} data-a="tab" data-id="${id}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICON[id]}</svg>${n}</button>`).join('');
+    $('#view').innerHTML = { train: viewTrain, cal: viewCal, rec: viewRec, more: viewMore }[st.tab]();
+    $('#tabs').innerHTML = [['train', 'Training'], ['cal', 'Kalender'], ['rec', 'Rekorde'], ['more', 'Mehr']].map(([id, n]) => `<button class="${st.tab === id ? 'on' : ''}" ${st.tab === id ? 'aria-current="page"' : ''} data-a="tab" data-id="${id}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICON[id]}</svg>${n}</button>`).join('');
   }
 
   /* ---------- Übung eintragen ---------- */
@@ -351,7 +372,11 @@
     close: closeSheet,
     save() {
       if (st.edit) { const s = db.sets.find(x => x.id === st.edit); if (s) { s.kg = st.kg; s.n = st.n; stamp(s); if (save()) toast('Geändert'); } }
-      else { db.sets.push({ id: uid(), d: day(), e: st.ex, kg: st.kg, n: st.n, u: Date.now() }); if (!save()) { db.sets.pop(); return; } toast('Gespeichert'); if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); }
+      else {
+        const s = { id: uid(), d: day(), e: st.ex, kg: st.kg, n: st.n, u: Date.now() }, old = records()[st.ex];
+        db.sets.push(s); if (!save()) { db.sets.pop(); return; }
+        toast(old && beats(s, old) ? `Neuer Rekord: ${setText(exo(st.ex), s)}` : 'Gespeichert'); if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+      }
       prefill(); renderSheet();
     },
     edit(id) { if (st.edit === id) prefill(); else { const s = db.sets.find(x => x.id === id); st.edit = id; st.kg = s.kg; st.n = s.n; } renderSheet(); },
