@@ -5,7 +5,7 @@
   const CATS = [['frei', 'Hanteln'], ['geraet', 'Maschinen'], ['koerper', 'Körpergewicht'], ['cardio', 'Cardio']];
   const mk = (cat, type, list) => list.map(([id, name, step, extra]) => ({ id, name, cat, type, fig: id, step: step || 2.5, ...extra }));
   const BASE = [
-    ...mk('frei', 'w', [['bench', 'Bankdrücken Langhantel'], ['benchDB', 'Bankdrücken Kurzhantel', 1], ['incline', 'Schräg\u00ADbankdrücken'], ['squat', 'Kniebeugen Langhantel'], ['deadlift', 'Kreuzheben'], ['row', 'Rudern Langhantel'], ['rowDB', 'Rudern Kurzhantel', 1], ['ohp', 'Schulter\u00ADdrücken Langhantel'], ['ohpDB', 'Schulter\u00ADdrücken Kurzhantel', 1], ['lateral', 'Seitheben', 1], ['curlDB', 'Bizepscurls Kurzhantel', 1], ['curl', 'Bizepscurls Langhantel'], ['skull', 'Stirn\u00ADdrücken'], ['lunge', 'Ausfall\u00ADschritte', 1], ['hipthrust', 'Hip Thrust']]),
+    ...mk('frei', 'w', [['bench', 'Bankdrücken Langhantel'], ['benchDB', 'Bankdrücken Kurzhantel', 1], ['incline', 'Schräg\u00ADbankdrücken'], ['inclineDB', 'Schräg\u00ADbankdrücken Kurzhantel', 1], ['squat', 'Kniebeugen Langhantel'], ['deadlift', 'Kreuzheben'], ['row', 'Rudern Langhantel'], ['rowDB', 'Rudern Kurzhantel', 1], ['ohp', 'Schulter\u00ADdrücken Langhantel'], ['ohpDB', 'Schulter\u00ADdrücken Kurzhantel', 1], ['lateral', 'Seitheben', 1], ['curlDB', 'Bizepscurls Kurzhantel', 1], ['curl', 'Bizepscurls Langhantel'], ['skull', 'Stirn\u00ADdrücken'], ['lunge', 'Ausfall\u00ADschritte', 1], ['hipthrust', 'Hip Thrust']]),
     ...mk('geraet', 'w', [['latpull', 'Latzug'], ['cablerow', 'Rudern Kabelzug'], ['chestpress', 'Brustpresse'], ['butterfly', 'Butterfly'], ['crossover', 'Kabelzug über Kreuz'], ['triceps', 'Trizeps\u00ADdrücken Kabel'], ['facepull', 'Face Pulls'], ['legpress', 'Beinpresse', 5], ['legext', 'Beinstrecker'], ['legcurl', 'Beinbeuger'], ['calf', 'Wadenheben']]),
     ...mk('koerper', 'b', [['pullup', 'Klimmzüge', 2.5, { weighted: 1 }], ['pushup', 'Liegestütze'], ['dips', 'Dips', 2.5, { weighted: 1 }], ['plank', 'Plank', 5, { type: 's' }], ['crunch', 'Crunches'], ['legraise', 'Beinheben hängend'], ['backext', 'Rückenstrecker']]),
     ...mk('cardio', 'm', [['treadmill', 'Laufband'], ['bike', 'Fahrrad'], ['rower', 'Rudergerät'], ['elliptical', 'Crosstrainer'], ['rope', 'Seilspringen'], ['stairs', 'Treppen\u00ADsteiger']])
@@ -43,6 +43,7 @@
   const today = () => key(new Date());
   const fmt = (k, o) => date(k).toLocaleDateString('de-DE', o || { weekday: 'long', day: 'numeric', month: 'long' });
   const num = v => String(Math.round(v * 100) / 100).replace('.', ',');
+  const many = (n, one, more) => `${num(n)} ${n === 1 ? one : more}`;
   const all = () => [...BASE, ...db.custom];
   const exo = id => all().find(e => e.id === id) || { id, name: 'Gelöschte Übung', cat: 'frei', type: 'w', fig: 'curlDB', step: 2.5 };
   const like = fig => { const b = BASE.find(e => e.fig === fig); return b.weighted ? { step: b.step, weighted: 1 } : { step: b.step }; };
@@ -76,7 +77,25 @@
     return Object.keys(by).sort().reverse().map(d => ({ d, sets: by[d] }));
   }
   const suggest = (ex, d) => PROG.suggest(ex, history(ex.id, d), db.goal, d);
-  const nextDay = d => { const x = date(d); x.setDate(x.getDate() + 1); return key(x); };
+  const plus = (d, n) => { const x = date(d); x.setDate(x.getDate() + n); return key(x); };
+  const nextDay = d => plus(d, 1);
+  // Welche Übungen sind am Tag d dran? Der eigene Rhythmus ergibt sich aus den letzten Abständen
+  // (in Trainingstagen), egal ob immer dasselbe oder im Wechsel wie Brust, Rücken, Beine.
+  function due(sets, d) {
+    const old = sets.filter(s => s.d < d), days = [...new Set(old.map(s => s.d))].sort(), nr = {}, seen = {};
+    days.forEach((x, i) => { nr[x] = i; });
+    old.forEach((s, i) => { const e = seen[s.e] = seen[s.e] || {}; if (!(nr[s.d] in e)) e[nr[s.d]] = i; });
+    const mid = l => l.sort((a, b) => a - b)[(l.length - 1) >> 1];
+    const list = Object.entries(seen).map(([id, at]) => {
+      const k = Object.keys(at).map(Number).sort((a, b) => a - b), last = k[k.length - 1];
+      return { id, last, pos: at[last], missed: days.length - 1 - last, gap: mid(k.slice(1).map((x, i) => x - k[i]).slice(-3)) };
+    });
+    const usual = mid(list.map(e => e.gap).filter(Boolean)), now = new Set(sets.filter(s => s.d === d).map(s => s.e));
+    // Zweimal hintereinander ausgelassen heißt: macht man wohl nicht mehr
+    return list.filter(e => !now.has(e.id) && e.missed <= (e.gap || usual || Infinity) + 1)
+      .map(e => ({ ...e, wait: Math.max(0, (e.gap || usual || 1) - 1 - e.missed) }))
+      .sort((a, b) => a.wait - b.wait || a.last - b.last || a.pos - b.pos).map(e => e.id);
+  }
 
   let toastTimer;
   function toast(msg, label, fn) {
@@ -91,7 +110,22 @@
   const day = () => st.past || today();
 
   /* ---------- Ansichten ---------- */
-  const tile = (e, cnt) => `<button class="ex" data-a="open" data-id="${esc(e.id)}">${art(e.fig)}${cnt ? `<span class="badge" aria-label="${cnt} Sätze">${cnt}</span>` : ''}<span class="name" lang="de">${esc(e.name)}</span></button>`;
+  const tile = (e, cnt) => `<button class="ex" data-a="open" data-id="${esc(e.id)}">${art(e.fig)}${cnt ? `<span class="badge" aria-label="${many(cnt, 'Satz', 'Sätze')}">${cnt}</span>` : ''}<span class="name" lang="de">${esc(e.name)}</span></button>`;
+
+  // Oben auf der Startseite: deine Woche und was als Nächstes dran ist
+  function overview() {
+    const t = today(), mo = plus(t, -((date(t).getDay() + 6) % 7)), list = all();
+    const sets = db.sets.filter(s => s.d >= mo && s.d <= plus(mo, 6)), has = new Set(sets.map(s => s.d));
+    const cardio = sets.filter(s => exo(s.e).type === 'm'), n = sets.length - cardio.length;
+    const sum = has.size ? [many(has.size, 'Tag', 'Tage'), n && many(n, 'Satz', 'Sätze'), cardio.length && num(cardio.reduce((a, s) => a + s.n, 0)) + ' Min. Cardio'].filter(Boolean).join(' · ') : 'Noch kein Training';
+    const dots = [...'MDMDFSS'].map((w, i) => { const k = plus(mo, i); return `<i class="${has.has(k) ? 'has' : ''} ${k === t ? 'now' : ''}">${w}</i>`; }).join('');
+    const top = l => { const kg = Math.max(...l.map(s => s.kg)); return l.filter(s => s.kg === kg); };
+    const rows = d => due(db.sets, d).map(id => list.find(e => e.id === id)).filter(Boolean).slice(0, 3).map(e =>
+      `<button data-a="open" data-id="${esc(e.id)}">${art(e.fig)}<span><strong lang="de">${esc(e.name)}</strong><b>${sumText(e, top(suggest(e, d).sets))}</b><small>Zuletzt ${sumText(e, top(history(e.id, d)[0].sets))}</small></span></button>`).join('');
+    const now = rows(t), later = now ? '' : rows(nextDay(t));
+    return `<button class="panel week" data-a="tab" data-id="cal" aria-label="Diese Woche: ${sum}. Zum Kalender"><span><strong>Diese Woche</strong><span class="mute">${sum}</span></span><span class="dots" aria-hidden="true">${dots}</span></button>` +
+      (now || later ? `<h2>${now ? 'Als Nächstes' : 'Nächstes Mal'}</h2><div class="plan">${now || later}</div>` : '');
+  }
 
   function viewTrain() {
     const d = day(), cnt = {}, freq = {};
@@ -99,7 +133,7 @@
     const list = all(), tiles = l => `<div class="grid">${l.map(e => tile(e, cnt[e.id])).join('')}</div>`;
     let html = `<h1>${st.past ? fmt(d) : 'Heute'}</h1>` + (st.past
       ? `<div class="pastbar"><span>Du trägst nach</span><button data-a="now">Zurück zu heute</button></div>`
-      : `<p class="mute">${fmt(d)}</p>`);
+      : `<p class="mute">${fmt(d)}</p>${db.sets.length ? overview() : ''}`);
     html += `<div class="chips">${[['alle', 'Alle'], ...CATS].map(([id, n]) => `<button class="chip ${st.cat === id ? 'on' : ''}" aria-pressed="${st.cat === id}" data-a="cat" data-id="${id}">${n}</button>`).join('')}</div>`;
     if (st.cat === 'alle') {
       const fav = list.filter(e => freq[e.id]).sort((a, b) => freq[b.id].size - freq[a.id].size).slice(0, 6);

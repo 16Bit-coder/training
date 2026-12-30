@@ -98,13 +98,16 @@
   const stack = (x, y = 10, w = 12) => rect(x, y, w, 94 - y, IRON2, 2) + [0, 1, 2, 3, 4].map(i => rect(x + 2, 58 + i * 6.6, w - 4, 5, IRON, 1)).join('');
   const bench = (x, w, y) => rect(x, y, w, 6, PAD, 3) + line([[x + 8, y + 5], [x + 8, 93]], 3, STEEL) + line([[x + w - 8, y + 5], [x + w - 8, 93]], 3, STEEL);
   const lying = { sh: [32, 65], hip: [57, 67], foot: [73, 91], foot2: [77, 90], hr: -90 };
+  const leaning = { sh: [35, 51], hip: [52, 70], foot: [73, 91], foot2: [77, 90] };
+  const slope = line([[20, 46], [45, 75]], 6.5, PAD) + line([[46, 78], [62, 78]], 6.5, PAD) + line([[34, 64], [34, 93]], 3, STEEL) + line([[56, 80], [56, 93]], 3, STEEL);
   const seatLegs = { foot: [40, 92], knee: [38, 76] };
 
   const F = {
     /* ---- Freie Gewichte ---- */
     bench: t => { const h = P([38, 53], [36, 40], t), b = bar(h); return floor() + side({ ...lying, hand: h, hand2: add(h, -5, -2.3), behind: bench(10, 56, 72) + b.far, front: b.near + fist(h) }); },
-    incline: t => { const h = P([44, 42], [42, 27], t), b = bar(h); return floor() + side({ sh: [35, 51], hip: [52, 70], foot: [73, 91], foot2: [77, 90], hand: h, hand2: add(h, -5, -2.3), behind: line([[20, 46], [45, 75]], 6.5, PAD) + line([[46, 78], [62, 78]], 6.5, PAD) + line([[34, 64], [34, 93]], 3, STEEL) + line([[56, 80], [56, 93]], 3, STEEL) + b.far, front: b.near + fist(h) }); },
+    incline: t => { const h = P([44, 42], [42, 27], t), b = bar(h); return floor() + side({ ...leaning, hand: h, hand2: add(h, -5, -2.3), behind: slope + b.far, front: b.near + fist(h) }); },
     benchDB: t => { const h = P([42, 53], [38, 40], t), g = P([31, 49], [31, 37], t); return floor() + side({ ...lying, hand: h, hand2: g, behind: bench(10, 56, 72), farItem: dumb(g, 25, .9), front: dumb(h, 25) + fist(h) }); },
+    inclineDB: t => { const h = P([51.5, 46.5], [48.5, 34], t), g = P([31, 35.5], [28.5, 24], t); return floor() + side({ ...leaning, hand: h, hand2: g, behind: slope, farItem: dumb(g, 0, .88), front: dumb(h) + fist(h) }); },
     squat: t => { const hip = mix(59, 72, t), s = hip - 25; return floor() + front({ sh: s, hip, hand: [27, s - 1], foot: [mix(39, 35, t), 91], armsBack: false, behind: longbar(s - 1), front: '' }); },
     deadlift: t => { const h = P([59, 76], [53, 57], t), b = bar(h); return floor() + side({ hip: P([35, 66], [46, 59], t), sh: P([54, 50], [48, 34], t), foot: [47, 91], foot2: [50, 90], hand: h, hand2: add(h, -4, -2), hr: mix(25, 0, t), behind: b.far, front: b.near + fist(h) }); },
     hipthrust: t => { const hip = P([50, 80], [55, 65], t), h = add(hip, -1, -8), b = bar(h, 1, 10.5); return floor() + side({ sh: P([31, 66], [30, 61], t), hip, foot: [74, 91], foot2: [78, 90], hand: add(h, -5, 0), hand2: add(h, -7, -2), hr: mix(-45, -70, t), eb: -1, behind: rect(12, 67, 24, 27, PAD, 4) + b.far, front: b.near + fist(add(h, -5, 0)) }); },
@@ -151,10 +154,10 @@
 
   // [Bild-Ausschnitt x, y, Größe], bester Moment für das Standbild
   const VIEW = {
-    bench: [4, 17, 84], incline: [4, 8, 92], benchDB: [4, 17, 84], skull: [4, 17, 84], hipthrust: [6, 17, 82], deadlift: [6, 8, 92], row: [6, 12, 88], rowDB: [6, 16, 82],
+    bench: [4, 17, 84], incline: [4, 8, 92], benchDB: [4, 17, 84], inclineDB: [4, 8, 92], skull: [4, 17, 84], hipthrust: [6, 17, 82], deadlift: [6, 8, 92], row: [6, 12, 88], rowDB: [6, 16, 82],
     pushup: [3, 12, 98], plank: [0, 14, 96], crunch: [0, 14, 96], legcurl: [6, 14, 88], cablerow: [8, 12, 88], legpress: [0, 10, 96], rower: [0, 14, 98], stairs: [2, 0, 98], rope: [0, 2, 100], pullup: [0, -2, 100]
   };
-  const STILL = { bench: .85, incline: .85, benchDB: .85, squat: .85, deadlift: .2, ohp: .9, ohpDB: .85, lateral: 1, curlDB: .72, curl: .65, row: .7, rowDB: .7, lunge: 1, skull: .3, hipthrust: 1, latpull: .35, cablerow: .8, legpress: .45, legext: .85, legcurl: .7, butterfly: .3, chestpress: .8, triceps: .85, facepull: 1, calf: 1, crossover: .45, pullup: .5, pushup: .75, dips: .5, plank: 0, crunch: 1, legraise: .95, backext: .9, treadmill: 0, bike: .1, rower: .42, elliptical: .02, rope: 0, stairs: 0 };
+  const STILL = { bench: .85, incline: .85, benchDB: .85, inclineDB: .9, squat: .85, deadlift: .2, ohp: .9, ohpDB: .85, lateral: 1, curlDB: .72, curl: .65, row: .7, rowDB: .7, lunge: 1, skull: .3, hipthrust: 1, latpull: .35, cablerow: .8, legpress: .45, legext: .85, legcurl: .7, butterfly: .3, chestpress: .8, triceps: .85, facepull: 1, calf: 1, crossover: .45, pullup: .5, pushup: .75, dips: .5, plank: 0, crunch: 1, legraise: .95, backext: .9, treadmill: 0, bike: .1, rower: .42, elliptical: .02, rope: 0, stairs: 0 };
   const LOOP = new Set(['treadmill', 'bike', 'rower', 'elliptical', 'rope', 'stairs']);
 
   const inner = (id, t) => (F[id] || F.curlDB)(t);
